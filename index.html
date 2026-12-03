@@ -1343,7 +1343,7 @@ input::placeholder{
 
     <section id="publicProfile" class="profile-detail hidden"></section>
   </main>
-  <footer style="text-align:center;color:#7A82A0;font-size:13px;padding:16px">© คณะพยาบาลศาสตร์ มหาวิทยาลัยรามคำแหง · Developed by Lect. Siyathorn Ponjaroenpaisarn · academic-directory v1.0</footer>
+  <footer style="text-align:center;color:#7A82A0;font-size:13px;padding:16px">© คณะพยาบาลศาสตร์ มหาวิทยาลัยรามคำแหง · Developed by Lect. Siyathorn Ponjaroenpaisarn · academic-directory v1.1</footer>
 
   <div id="publicLoadingOverlay" class="loading-overlay hidden" aria-live="polite">
     <div class="loading-overlay-box">
@@ -1366,6 +1366,9 @@ input::placeholder{
 // ต้องเพิ่มโดเมนที่วางหน้านี้ใน ALLOWED_ORIGINS ของ Worker
 const API_URL = (window.HR_DIRECTORY_API || 'https://runsmis.nurse-lab.workers.dev/api/legacy/hrm');
 
+// ผลงานวิจัยดึงจาก Worker ใหม่ (อ่าน Google Sheet แท็บ research) ส่วนรายชื่อ/โปรไฟล์ยังใช้ API_URL เดิม
+const RESEARCH_API_URL = (window.HR_RESEARCH_API || 'https://ru-nurse-data-api.runurse.workers.dev/api/public/hrm/research');
+
 // State หลักของหน้า: รายชื่อทั้งหมด, รายชื่อที่กำลังแสดง, งานวิจัย, timer สำหรับ debounce render
 let publicPeople = [];
 let visiblePublicPeople = [];
@@ -1383,7 +1386,7 @@ const attemptedHydrationIds = new Set();
 // Cache ฝั่ง browser ช่วยให้เปิดหน้าซ้ำเร็วขึ้น และยังแสดงข้อมูลล่าสุดได้ถ้า backend ล่มชั่วคราว
 const PUBLIC_CACHE_KEY = 'hrm_public_people_v13_doctoral_prefix';
 const PUBLIC_PROFILE_CACHE_PREFIX = 'hrm_public_profile_person_v2_doctoral_';
-const PUBLIC_RESEARCH_CACHE_PREFIX = 'hrm_public_research_person_v2_';
+const PUBLIC_RESEARCH_CACHE_PREFIX = 'hrm_public_research_person_v3_sheet_';
 const PUBLIC_CACHE_MAX_AGE = 1000 * 60 * 60;
 const PUBLIC_LOADING_TEXT = 'กำลังโหลด';
 const PUBLIC_API_TIMEOUT_MS = 45000;
@@ -1669,12 +1672,26 @@ async function loadPublicResearchForPerson(personId) {
   if (!personId) return [];
   if (renderCachedPublicResearch(personId)) return getResearchByPerson(personId);
 
-  const result = await apiGet('publicResearch', { personId });
+  const result = await fetchPublicResearch(personId);
   if (!result.success) throw new Error(result.message || 'โหลดข้อมูลงานวิจัยไม่สำเร็จ');
 
   setPublicResearch(result.data || []);
   cachePublicResearch(personId, result.data || []);
   return getResearchByPerson(personId);
+}
+
+async function fetchPublicResearch(personId) {
+  const url = new URL(RESEARCH_API_URL);
+  url.searchParams.set('personId', personId);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), PUBLIC_API_TIMEOUT_MS);
+  try {
+    const res = await fetch(url.toString(), { signal: controller.signal });
+    if (!res.ok) throw new Error(`API ตอบกลับ HTTP ${res.status}`);
+    return await res.json();
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 async function loadPublicFacultyPracticeForPerson(personId) {
@@ -2136,11 +2153,6 @@ function renderResearch(item) {
     firstResearchValue(item, ['INDEX_STATUS']),
     firstResearchValue(item, ['Level'])
   ].filter(Boolean).join(' | ');
-  const fund = [
-    firstResearchValue(item, ['ทุน']),
-    firstResearchValue(item, ['แหล่งทุน']),
-    formatResearchMoney(firstResearchValue(item, ['จำนวนเงิน']))
-  ].filter(Boolean).join(' | ');
   const note = [
     firstResearchValue(item, ['สาขาวิชา']),
     firstResearchValue(item, ['ref'])
@@ -2155,7 +2167,6 @@ function renderResearch(item) {
           <div class="research-heading">${escapeHtml(title)}</div>
         </div>
         ${meta ? `<div class="research-meta">${escapeHtml(meta)}</div>` : ''}
-        ${fund ? `<div class="research-fund">${escapeHtml(fund)}</div>` : ''}
         ${note ? `<div class="research-meta">${escapeHtml(note)}</div>` : ''}
         ${link ? `<a class="research-link" href="${escapeAttr(link)}" target="_blank" rel="noopener">เปิดผลงาน</a>` : ''}
       </div>
@@ -2169,13 +2180,6 @@ function firstResearchValue(item, keys) {
     if (value !== undefined && value !== null && String(value).trim() !== '') return value;
   }
   return '';
-}
-
-function formatResearchMoney(value) {
-  if (value === undefined || value === null || String(value).trim() === '') return '';
-  const number = Number(String(value).replace(/,/g, ''));
-  if (!isNaN(number)) return `${number.toLocaleString('th-TH')} บาท`;
-  return value;
 }
 
 function closePublicProfile() {
